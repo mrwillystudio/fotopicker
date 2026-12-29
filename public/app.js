@@ -106,6 +106,7 @@ function plan(){
 }
 function render(){
  const hash=location.hash.slice(1);
+ if(hash==='content'&&page){main.focus();return}
  const target=/^(trial-t\d+|rule-\d+|step-\d+)$/.test(hash)?hash:'';
  page=names.includes(hash)?hash:({trial:'trials',rule:'rules',step:'plan'}[target.split('-')[0]]||'home');
  const index=names.indexOf(page);
@@ -134,7 +135,53 @@ function start(data) {
   if(!safe.changes.every(a=>/^#[a-z0-9-]+$/.test(a[4])))throw Error('Invalid link');
   app(safe)
 }
-fetch('progress.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(start).catch(()=>{
+// Anonymous progress is pulled at page load. Keep the deployed edition offline from GitHub as a fallback.
+const feed='https://raw.githubusercontent.com/mrwillystudio/fotopicker/main/public/progress.json';
+const remote=location.protocol==='https:' && location.hostname.endsWith('.workers.dev');
+async function readData(live){
+ const path=live?feed+'?v='+Math.floor(Date.now()/60000):'progress.json';
+ const r=await fetch(path,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(6500)});
+ if(!r.ok)throw Error();
+ const data=await r.json();
+ if(!Array.isArray(data.trials)||!data.trials.length||!data.steps?.[data.current-1]||!Array.isArray(data.rules)||!Array.isArray(data.reviews)||!/^\d{4}-\d{2}-\d{2}$/.test(data.updated))throw Error();
+ return data;
+}
+function banner(text){
+ const notice=document.createElement('div');
+ notice.className='sync';
+ const b=document.createElement('button');
+ b.className='textlink';
+ b.textContent='重新載入';
+ b.onclick=()=>location.reload();
+ notice.append(text+'　',b);
+ document.querySelector('header').after(notice);
+}
+async function boot(){
+ let data;
+ if(remote){
+  try{data=await readData(true)}
+  catch{
+   data=await readData(false);
+   banner('暫時無法連上 GitHub，目前顯示 '+data.updated+' 的上線備份。')
+  }
+ }else data=await readData(false);
+ start(data);
+ if(remote&&!document.querySelector('.sync')){
+   let minute=Math.floor(Date.now()/60000);
+   async function refresh(){
+     const m=Math.floor(Date.now()/60000);
+     if(document.hidden||minute===m||document.querySelector('.sync'))return;
+     minute=m;
+     try{
+       const next=await readData(true);
+       if(JSON.stringify(next)!==JSON.stringify(data))banner('GitHub 已有新的選片紀錄。')
+     }catch{ /* retain the last successfully loaded report */ }
+   }
+   document.addEventListener('visibilitychange',refresh);
+   setInterval(refresh,60000)
+ }
+}
+boot().catch(()=>{
  document.querySelector('main').innerHTML='<div class="notice warn">暫時讀不到進度紀錄。<button class="textlink">重新載入</button></div>';
  document.querySelector('main button').onclick=()=>location.reload()
 });
